@@ -1,0 +1,248 @@
+// ObligationIQ — Unified Legal Intelligence Platform
+//
+// Note: This schema targets SQLite for the demo MVP. Enums and JSON columns
+// are stored as strings since SQLite does not support them natively. The
+// application layer treats those fields as typed unions / JSON.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// =====================================================================
+// CORE — shared across all modules
+// =====================================================================
+
+model Company {
+  id                 String              @id @default(cuid())
+  name               String
+  industry           String
+  revenue            Float
+  createdAt          DateTime            @default(now())
+
+  users              User[]
+  obligations        Obligation[]
+  lawFirms           LawFirm[]
+  matters            Matter[]
+  invoices           Invoice[]
+  billingGuidelines  BillingGuideline[]
+  ipAssets           IPAsset[]
+}
+
+model User {
+  id           String       @id @default(cuid())
+  email        String       @unique
+  name         String
+  role         String       // ADMIN | LEGAL_OPS | VIEWER
+  companyId    String
+  company      Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  obligations  Obligation[] @relation("AssignedObligations")
+  matters      Matter[]     @relation("InternalLead")
+  renewals     IPRenewalWindow[] @relation("RenewedBy")
+
+  @@index([companyId])
+}
+
+model Obligation {
+  id            String     @id @default(cuid())
+  type          String     // INVOICE_REVIEW | IP_RENEWAL | REGULATORY | CONTRACT | BUDGET_REVIEW | BILLING_DISPUTE
+  title         String
+  description   String?
+  dueDate       DateTime
+  status        String     @default("PENDING") // PENDING | IN_REVIEW | COMPLETED | OVERDUE | ESCALATED
+  priority      String     @default("MEDIUM")  // LOW | MEDIUM | HIGH | CRITICAL
+  assignedToId  String?
+  assignedTo    User?      @relation("AssignedObligations", fields: [assignedToId], references: [id])
+  companyId     String
+  company       Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  createdAt     DateTime   @default(now())
+  completedAt   DateTime?
+
+  alerts        Alert[]
+  invoices      Invoice[]
+  renewals      IPRenewalWindow[]
+
+  @@index([companyId])
+  @@index([status])
+  @@index([dueDate])
+  @@index([type])
+}
+
+model Alert {
+  id            String     @id @default(cuid())
+  obligationId  String?
+  obligation    Obligation? @relation(fields: [obligationId], references: [id], onDelete: Cascade)
+  type          String     // DEADLINE | BUDGET_THRESHOLD | ANOMALY | RENEWAL
+  message       String
+  severity      String     // LOW | MEDIUM | HIGH | CRITICAL
+  isRead        Boolean    @default(false)
+  createdAt     DateTime   @default(now())
+
+  @@index([obligationId])
+  @@index([isRead])
+}
+
+// =====================================================================
+// LEGAL SPEND
+// =====================================================================
+
+model LawFirm {
+  id              String       @id @default(cuid())
+  name            String
+  city            String
+  amLawRanking    String       // AmLaw 50, AmLaw 100, AmLaw 200, Boutique
+  companyId       String
+  company         Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  matters         Matter[]
+  invoices        Invoice[]
+  timekeepers     Timekeeper[]
+
+  @@index([companyId])
+}
+
+model Matter {
+  id              String      @id @default(cuid())
+  title           String
+  matterNumber    String
+  type            String      // LITIGATION | TRANSACTIONAL | REGULATORY | IP | EMPLOYMENT | CORPORATE
+  status          String      @default("OPEN") // OPEN | CLOSED | ON_HOLD
+  lawFirmId       String
+  lawFirm         LawFirm     @relation(fields: [lawFirmId], references: [id], onDelete: Cascade)
+  budget          Float
+  currentSpend    Float       @default(0)
+  openDate        DateTime
+  closeDate       DateTime?
+  companyId       String
+  company         Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  internalLeadId  String?
+  internalLead    User?       @relation("InternalLead", fields: [internalLeadId], references: [id])
+
+  invoices        Invoice[]
+
+  @@index([companyId])
+  @@index([status])
+  @@index([type])
+}
+
+model Invoice {
+  id               String          @id @default(cuid())
+  invoiceNumber    String
+  matterId         String
+  matter           Matter          @relation(fields: [matterId], references: [id], onDelete: Cascade)
+  lawFirmId        String
+  lawFirm          LawFirm         @relation(fields: [lawFirmId], references: [id], onDelete: Cascade)
+  submittedDate    DateTime
+  reviewedDate     DateTime?
+  status           String          @default("PENDING") // PENDING | APPROVED | FLAGGED | REJECTED | PARTIALLY_APPROVED
+  totalAmount      Float
+  approvedAmount   Float           @default(0)
+  adjustmentAmount Float           @default(0)
+  companyId        String
+  company          Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  obligationId     String?
+  obligation       Obligation?     @relation(fields: [obligationId], references: [id])
+
+  lineItems        InvoiceLineItem[]
+
+  @@index([companyId])
+  @@index([status])
+  @@index([matterId])
+}
+
+model InvoiceLineItem {
+  id              String   @id @default(cuid())
+  invoiceId       String
+  invoice         Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  utbmsCode       String
+  description     String
+  timekeeperId    String
+  timekeeper      Timekeeper @relation(fields: [timekeeperId], references: [id])
+  hours           Float
+  rate            Float
+  amount          Float
+  workDate        DateTime
+  flagStatus      String   @default("CLEAN") // CLEAN | WARNING | VIOLATION
+  flagReason      String?  // BLOCK_BILLING | RATE_VIOLATION | STAFFING | VAGUE_DESCRIPTION | DUPLICATE | EXCESSIVE_CHARGE
+  confidenceScore Float?
+  aiAnalysis      String?
+
+  @@index([invoiceId])
+  @@index([flagStatus])
+}
+
+model Timekeeper {
+  id              String   @id @default(cuid())
+  name            String
+  title           String   // PARTNER | SENIOR_ASSOCIATE | ASSOCIATE | PARALEGAL | OTHER
+  lawFirmId       String
+  lawFirm         LawFirm  @relation(fields: [lawFirmId], references: [id], onDelete: Cascade)
+  standardRate    Float
+  negotiatedRate  Float
+
+  lineItems       InvoiceLineItem[]
+
+  @@index([lawFirmId])
+}
+
+model BillingGuideline {
+  id          String   @id @default(cuid())
+  companyId   String
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  ruleName    String
+  ruleType    String   // RATE_CAP | BLOCK_BILLING | TRAVEL | STAFFING | TASK_CODE | CUSTOM
+  ruleConfig  String   // JSON-encoded
+  description String?
+  isActive    Boolean  @default(true)
+
+  @@index([companyId])
+}
+
+// =====================================================================
+// IP RENEWALS
+// =====================================================================
+
+model IPAsset {
+  id                 String            @id @default(cuid())
+  title              String
+  type               String            // PATENT | TRADEMARK | DESIGN
+  registrationNumber String
+  jurisdiction       String
+  filingDate         DateTime
+  grantDate          DateTime?
+  expiryDate         DateTime
+  status             String            @default("ACTIVE") // ACTIVE | PENDING | LAPSED | ABANDONED
+  estimatedValue     Float
+  renewalCost        Float
+  companyId          String
+  company            Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  renewals           IPRenewalWindow[]
+
+  @@index([companyId])
+  @@index([status])
+}
+
+model IPRenewalWindow {
+  id              String     @id @default(cuid())
+  ipAssetId       String
+  ipAsset         IPAsset    @relation(fields: [ipAssetId], references: [id], onDelete: Cascade)
+  windowOpenDate  DateTime
+  deadlineDate    DateTime
+  feeAmount       Float
+  status          String     @default("UPCOMING") // UPCOMING | ACTION_REQUIRED | RENEWED | MISSED
+  renewedDate     DateTime?
+  renewedById     String?
+  renewedBy       User?      @relation("RenewedBy", fields: [renewedById], references: [id])
+  obligationId    String?
+  obligation      Obligation? @relation(fields: [obligationId], references: [id])
+
+  @@index([ipAssetId])
+  @@index([status])
+  @@index([deadlineDate])
+}
