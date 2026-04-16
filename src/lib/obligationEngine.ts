@@ -15,7 +15,8 @@ export type ObligationType =
   | "REGULATORY"
   | "CONTRACT"
   | "BUDGET_REVIEW"
-  | "BILLING_DISPUTE";
+  | "BILLING_DISPUTE"
+  | "COVENANT";
 
 export type ObligationPriority = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
 export type ObligationStatus =
@@ -54,7 +55,7 @@ export async function createObligation(input: CreateObligationInput) {
 
 interface EmitAlertInput {
   obligationId?: string | null;
-  type: "DEADLINE" | "BUDGET_THRESHOLD" | "ANOMALY" | "RENEWAL";
+  type: "DEADLINE" | "BUDGET_THRESHOLD" | "ANOMALY" | "RENEWAL" | "COVENANT";
   message: string;
   severity: AlertSeverity;
 }
@@ -239,4 +240,138 @@ export async function escalateOverdueObligations(companyId: string) {
   }
 
   return { escalated, warned };
+}
+
+// ---------------------------------------------------------------------------
+// Covenant domain events
+// ---------------------------------------------------------------------------
+
+/**
+ * Ensures a COVENANT obligation exists for an upcoming test date. Deduplicates
+ * against any open obligation already linked to this covenant.
+ */
+export async function onCovenantTestDue(covenantId: string) {
+  const covenant = await prisma.covenant.findUnique({
+    where: { id: covenantId },
+    include: { document: true },
+  });
+  if (!covenant || !covenant.nextTestDate) return null;
+
+  // If an open obligation already exists, skip
+  if (covenant.obligationId) {
+    const existing = await prisma.obligation.findUnique({
+      where: { id: covenant.obligationId },
+    });
+    if (existing && !["COMPLETED", "OVERDUE"].includes(existing.status)) {
+      return existing;
+    }
+  }
+
+  const days = Math.ceil(
+    (covenant.nextTestDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24),
+  );
+  const priority: ObligationPriority =
+    days <= 7 ? "CRITICAL" : days <= 14 ? "HIGH" : "MEDIUM";
+
+  const obligation = await createObligation({
+    companyId: covenant.document.companyId,
+    type: "COVENANT",
+    title: `Covenant test due — ${covenant.name}`,
+    description: `${covenant.document.title} (${covenant.document.counterparty}). ${covenant.testingFrequency} testing.`,
+    dueDate: covenant.nextTestDate,
+    priority,
+  });
+
+  await prisma.covenant.update({
+    where: { id: covenantId },
+    data: { obligationId: obligation.id },
+  });
+
+  if (days <= 14) {
+    await emitAlert({
+      obligationId: obligation.id,
+      type: "COVENANT",
+      severity: priority === "CRITICAL" ? "CRITICAL" : "HIGH",
+      message: `Covenant test due in ${days}d — ${covenant.name} (${covenant.document.counterparty})`,
+    });
+  }
+
+  return obligation;
+}
+
+/**
+ * Records a test result for a covenant, updates compliance status, advances
+ * the next test date, and completes the linked obligation.
+ */
+export async function recordCovenantTestResult(input: {
+  covenantId: string;
+  periodLabel: string;
+  measuredValue?: number | null;
+  status: string;
+  notes?: string;
+}) {
+  const covenant = await prisma.covenant.findUnique({
+    where: { id: input.covenantId },
+    include: { document: true },
+  });
+  if (!covenant) return null;
+
+  const result = await prisma.covenantTestResult.create({
+    data: {
+      covenantId: input.covenantId,
+      testDate: new Date(),
+      periodLabel: input.periodLabel,
+      measuredValue: input.measuredValue ?? null,
+      thresholdValue: covenant.thresholdValue,
+      status: input.status,
+      notes: input.notes,
+    },
+  });
+
+  // Advance next test date
+  let nextTestDate: Date | null = null;
+  if (covenant.nextTestDate) {
+    const next = new Date(covenant.nextTestDate);
+    switch (covenant.testingFrequency) {
+      case "QUARTERLY":
+        next.setMonth(next.getMonth() + 3);
+        break;
+      case "SEMI_ANNUAL":
+        next.setMonth(next.getMonth() + 6);
+        break;
+      case "ANNUAL":
+        next.setFullYear(next.getFullYear() + 1);
+        break;
+      default:
+        break;
+    }
+    if (next.getTime() !== covenant.nextTestDate.getTime()) {
+      nextTestDate = next;
+    }
+  }
+
+  await prisma.covenant.update({
+    where: { id: input.covenantId },
+    data: {
+      complianceStatus: input.status,
+      nextTestDate,
+    },
+  });
+
+  // Complete linked obligation
+  if (covenant.obligationId) {
+    await completeObligation(covenant.obligationId);
+  }
+
+  // Emit alert on breach
+  if (input.status === "BREACHED") {
+    await emitAlert({
+      obligationId: covenant.obligationId,
+      type: "COVENANT",
+      severity: "CRITICAL",
+      message: `COVENANT BREACH — ${covenant.name} (${covenant.document.counterparty})`,
+    });
+  }
+
+  return result;
 }

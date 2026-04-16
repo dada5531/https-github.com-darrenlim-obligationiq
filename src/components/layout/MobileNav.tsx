@@ -2,7 +2,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Menu, X, LayoutDashboard, FileText, Briefcase, Building2, Lightbulb, Settings, Gavel, Scale } from "lucide-react";
+import { Menu, X, LayoutDashboard, FileText, Briefcase, Building2, Lightbulb, Settings, Gavel, Scale, ScrollText, Bot } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const navItems = [
@@ -12,6 +12,8 @@ const navItems = [
   { href: "/firms", label: "Firms", icon: Building2 },
   { href: "/ip-renewals", label: "IP Renewals", icon: Lightbulb },
   { href: "/regulatory", label: "Regulatory", icon: Gavel },
+  { href: "/covenants", label: "Covenants", icon: ScrollText },
+  { href: "/agent", label: "Agent Console", icon: Bot },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 

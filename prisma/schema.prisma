@@ -9,8 +9,9 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL") // pooled connection used by the app at runtime
+  directUrl = env("DIRECT_URL")   // direct connection used by `prisma db push` / migrations
 }
 
 // =====================================================================
@@ -31,6 +32,7 @@ model Company {
   invoices           Invoice[]
   billingGuidelines  BillingGuideline[]
   ipAssets           IPAsset[]
+  covenantDocuments  CovenantDocument[]
 }
 
 model User {
@@ -66,6 +68,7 @@ model Obligation {
   alerts        Alert[]
   invoices      Invoice[]
   renewals      IPRenewalWindow[]
+  covenants     Covenant[]
 
   @@index([companyId])
   @@index([status])
@@ -245,4 +248,63 @@ model IPRenewalWindow {
   @@index([ipAssetId])
   @@index([status])
   @@index([deadlineDate])
+}
+
+// =====================================================================
+// COVENANT TRACKING
+// =====================================================================
+
+model CovenantDocument {
+  id              String     @id @default(cuid())
+  title           String
+  documentType    String     // FACILITY_AGREEMENT | SECURITY_AGREEMENT | INDENTURE | REVOLVING_CREDIT | OTHER
+  counterparty    String
+  effectiveDate   DateTime
+  maturityDate    DateTime
+  principalAmount Float
+  companyId       String
+  company         Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  covenants       Covenant[]
+
+  @@index([companyId])
+}
+
+model Covenant {
+  id                String              @id @default(cuid())
+  documentId        String
+  document          CovenantDocument    @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  name              String
+  description       String?
+  covenantType      String              // FINANCIAL | PERFORMANCE
+  testingFrequency  String              // QUARTERLY | SEMI_ANNUAL | ANNUAL | ONGOING | EVENT_DRIVEN
+  thresholdOperator String?             // LTE | GTE
+  thresholdValue    Float?
+  unit              String?             // RATIO | PERCENTAGE | CURRENCY | NONE
+  complianceStatus  String              @default("NOT_YET_TESTED") // COMPLIANT | AT_RISK | BREACHED | WAIVED | NOT_YET_TESTED
+  nextTestDate      DateTime?
+  obligationId      String?
+  obligation        Obligation?         @relation(fields: [obligationId], references: [id])
+
+  testResults       CovenantTestResult[]
+
+  @@index([documentId])
+  @@index([complianceStatus])
+  @@index([nextTestDate])
+}
+
+model CovenantTestResult {
+  id             String    @id @default(cuid())
+  covenantId     String
+  covenant       Covenant  @relation(fields: [covenantId], references: [id], onDelete: Cascade)
+  testDate       DateTime
+  periodLabel    String
+  measuredValue  Float?
+  thresholdValue Float?
+  status         String    // COMPLIANT | AT_RISK | BREACHED | WAIVED
+  notes          String?
+  createdAt      DateTime  @default(now())
+
+  @@index([covenantId])
+  @@index([testDate])
 }

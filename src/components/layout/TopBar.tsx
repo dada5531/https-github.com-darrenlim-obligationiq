@@ -1,6 +1,7 @@
 "use client";
-import { Bell, ChevronDown } from "lucide-react";
+import { Bell, ChevronDown, LogOut } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Sheet } from "@/components/ui/sheet";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,10 +19,24 @@ interface AlertSummary {
 }
 
 export function TopBar() {
+  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [alerts, setAlerts] = useState<AlertSummary[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+
+  const signOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+      router.push("/login");
+      router.refresh();
+    } finally {
+      setSigningOut(false);
+    }
+  };
 
   const refresh = async () => {
     try {
@@ -97,6 +112,16 @@ export function TopBar() {
           </div>
           <ChevronDown className="hidden md:block h-4 w-4 text-slate-400" />
         </div>
+        <button
+          type="button"
+          onClick={signOut}
+          disabled={signingOut}
+          aria-label="Sign out"
+          title="Sign out"
+          className="rounded-md p-2 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50"
+        >
+          <LogOut className="h-4 w-4" />
+        </button>
       </div>
 
       <Sheet open={open} onOpenChange={setOpen} title="Alerts & Obligations">
@@ -156,7 +181,11 @@ export function TopBar() {
                                 ? "/ip-renewals"
                                 : a.obligationType === "INVOICE_REVIEW"
                                   ? "/invoices"
-                                  : "/dashboard"
+                                  : a.obligationType === "COVENANT"
+                                    ? "/covenants"
+                                    : a.obligationType === "REGULATORY"
+                                      ? "/regulatory"
+                                      : "/dashboard"
                             }
                           >
                             <Button variant="outline" size="sm">
